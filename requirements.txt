@@ -4,3 +4,5 @@ matplotlib
 jupyter
 pytest
 sounddevice
+mirdata
+mir_eval
