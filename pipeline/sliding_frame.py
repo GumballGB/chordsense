@@ -40,8 +40,12 @@ def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1):
     then 0.1-1.1 s, 
     then 0.2-1.2 s, ...
 
-    Returns a list of dicts: {"time": frame centre in seconds,
-    "chord": detected chord, "score": confidence score}
+    Returns a list of dicts: 
+    {
+        "time": frame centre in seconds,
+        "chord": detected chord, 
+        "score": confidence score
+    }
     """
     signal = mono.to_mono(signal)
 
@@ -66,6 +70,7 @@ def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1):
             "time": (start + frame_samples / 2) / sample_rate, # becomes important for segments
             "chord": analysis["chord"],
             "score": analysis["score"],
+            "chroma": analysis["chroma"],
         })
 
     return results
