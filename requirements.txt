@@ -6,3 +6,4 @@ pytest
 sounddevice
 mirdata
 mir_eval
+scikit-learn

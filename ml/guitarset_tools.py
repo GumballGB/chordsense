@@ -1,6 +1,7 @@
-"""Convert GuitarSet chord labels into the DSP's supported chord vocabulary."""
+"""Prepare GuitarSet labels and feature tables for DSP/ML experiments."""
 
 from dsp.chord_tools import CHORDS_LOOKUP, TONES_LOOKUP
+from dsp.template_tools import build_templates
 from pipeline.sliding_frame import chords_over_time
 import numpy as np
 
@@ -23,6 +24,31 @@ ROOT_ALIASES = {
     'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#',
     'Cb': 'B', 'Fb': 'E', 'E#': 'F', 'B#': 'C',
 }
+
+
+def normalize_chroma_rows(X):
+    """
+    Return a new (n, 12) array with each nonzero row's maximum set to 1.
+
+    Keep zero rows as zeros. Normalize each frame independently so overall
+    volume does not change its features, without modifying the raw table.
+    """
+
+    # Make a copy and ensure float type
+    X = np.array(X, dtype=float, copy=True)
+
+    # Check shape and values
+    if X.ndim != 2 or X.shape[1] != 12:
+        raise ValueError('X must have shape (number_of_frames, 12)')
+    if not np.all(np.isfinite(X)) or np.any(X < 0):
+        raise ValueError('Chroma values must be nonnegative and finite')
+
+    row_maximum = X.max(axis=1, keepdims=True)
+
+    # A silent row divided by 1 stays zero, without dividing by zero.
+    row_maximum[row_maximum == 0] = 1
+
+    return X / row_maximum
 
 
 def convert_label(chord):
@@ -124,12 +150,14 @@ def labels_at_times(times, intervals, labels):
     return output
 
 
-def track_to_rows(track):
+def track_to_rows(track, *, frame_seconds=0.5, hop_seconds=0.1, min_score=0.8):
     """
     Turn one GuitarSet recording into rows of 
     the training table, one row per frame.
 
-    The only input is a GuitarSet track.
+    The input is a GuitarSet track plus explicit frame length, hop length,
+    and baseline acceptance score. Pass the same settings for every track
+    and save them alongside the combined table.
 
     The pipeline of this function:
 
@@ -186,7 +214,10 @@ def track_to_rows(track):
     samples, sample_rate = track.audio_mic
 
     # Get the time centre of a chroma, the chroma itself, and the score
-    results = chords_over_time(signal=samples, sample_rate=sample_rate) 
+    results = chords_over_time(
+        signal=samples, sample_rate=sample_rate,
+        frame_seconds=frame_seconds, hop_seconds=hop_seconds, min_score=min_score,
+    )
 
     # Extract only the time centre of the chromas
     raw_times = []
@@ -237,4 +268,75 @@ def track_to_rows(track):
         "track_id": track_id,
         "player_id": player_id
     }
+
+
+def combine_track_rows(track_rows):
+    """
+    Join per-track dictionaries into one aligned, NumPy-only training table.
+
+    Preserve track order and raw chroma values. Every column must describe the
+    same frames within each track. Encode rejected baseline guesses as empty
+    strings so NPZ files can be loaded without pickle. 
     
+    No normalization or train/test split happens here; 
+    those are separate experiment steps.
+    """
+
+    track_rows = list(track_rows)
+
+    # Check if the table is in the correct format
+    table = {
+        'time': np.empty(0),
+        'X': np.empty((0, 12)),
+        'y': np.array([], dtype=str),
+        'score': np.empty(0),
+        'track_id': np.array([], dtype=str),
+        'player_id': np.array([], dtype=str),
+        'template': np.array([], dtype=str),
+    }
+    if not track_rows:
+        return table
+
+    # Check each track before joining: total lengths alone can hide two
+    # tracks whose columns are misaligned in opposite directions.
+    for rows in track_rows:
+
+        # Check row alignment within track
+        number_of_rows = len(rows['y'])
+
+        if np.asarray(rows['X']).shape != (number_of_rows, 12):
+            raise ValueError('Each label must have one row of 12 chroma features')
+        for column in ('time', 'y', 'score', 'track_id', 'player_id', 'template'):
+            if np.asarray(rows[column]).shape != (number_of_rows,):
+                raise ValueError(f'Column {column} is not aligned within a track')
+
+    # Combine all tracks into one table
+    for column in ('time', 'X', 'y', 'score', 'track_id', 'player_id'):
+
+        parts = [rows[column] for rows in track_rows]
+
+        dtype = str if column in ('y', 'track_id', 'player_id') else float
+
+        table[column] = np.concatenate(parts, axis=0).astype(dtype)
+
+    # Handle template column separately
+    template_labels = []
+    # Collect template labels
+    for rows in track_rows:
+
+        # Replace None with empty string
+        for label in rows['template']:
+            template_labels.append('' if label is None else label)
+
+    table['template'] = np.asarray(template_labels, dtype=str)
+
+    # Validate table contents
+    if not np.all(np.isfinite(table['X'])) or np.any(table['X'] < 0):
+        raise ValueError('Chroma features must be nonnegative and finite')
+    if not np.all(np.isfinite(table['time'])) or not np.all(np.isfinite(table['score'])):
+        raise ValueError('Times and scores must contain only finite values')
+    if not set(table['y']).issubset(build_templates()):
+        raise ValueError('Training labels include an unsupported chord name')
+
+    # Done combining tracks
+    return table

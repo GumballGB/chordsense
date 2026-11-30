@@ -42,6 +42,22 @@ def test_frame_count():
     assert len(result) == 16
 
 
+def test_custom_frame_hop_and_score_reach_the_frame_analyzer(monkeypatch):
+    calls = []
+
+    def analyze(frame, sample_rate, min_score):
+        calls.append((len(frame), sample_rate, min_score))
+        return {'chord': None, 'score': 0.9, 'chroma': np.zeros(12)}
+
+    monkeypatch.setattr(sliding_frame, 'analyze_frame', analyze)
+    result = sliding_frame.chords_over_time(
+        np.zeros(1000), 1000, frame_seconds=0.25, hop_seconds=0.25, min_score=0.95,
+    )
+
+    assert calls == [(250, 1000, 0.95)] * 4
+    np.testing.assert_allclose([row['time'] for row in result], [0.125, 0.375, 0.625, 0.875])
+
+
 def test_no_cropping():
     result = sliding_frame.chords_over_time([0]*44100, 44100, frame_seconds=0.5, hop_seconds=0.1)
     assert isinstance(result, list)

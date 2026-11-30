@@ -24,7 +24,7 @@ def analyze_frame(frame, sample_rate, min_score=0.8):
     
 
 
-def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1):
+def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1, min_score=0.8):
     """
     Slide a window over the audio and detect a chord in each frame.
 
@@ -34,6 +34,8 @@ def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1):
 
     hop_seconds: how far the window moves between guesses. Shorter hops
     track changes more precisely.
+
+    min_score: baseline acceptance cutoff, passed to each frame's analyzer.
 
     Example with frame=1.0 s, hop=0.1 s:
     analyze 0.0-1.0 s, 
@@ -63,7 +65,7 @@ def chords_over_time(signal, sample_rate, frame_seconds=0.5, hop_seconds=0.1):
         frame = signal[start:start + frame_samples]
 
         # Analyze this frame
-        analysis = analyze_frame(frame, sample_rate)
+        analysis = analyze_frame(frame, sample_rate, min_score=min_score)
 
         # Store the result for this frame
         results.append({
